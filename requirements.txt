@@ -1,0 +1,11 @@
+torch>=2.6
+torchvision
+pillow
+matplotlib
+sentence-transformers
+transformers
+huggingface_hub
+scipy
+# Needed by the DINOv3 hub code
+termcolor
+torchmetrics
