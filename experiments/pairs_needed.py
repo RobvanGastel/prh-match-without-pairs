@@ -25,7 +25,7 @@ def main(config):
     for n in config.num_pairs:
         start = polar(x[:n].T @ true_y[:n])
         results[f"{n} pairs"] = recall_at_k(test_x @ start, test_y)
-        results[f"{n} pairs, refined"] = recall_at_k(test_x @ refiner(start)[0], test_y)
+        results[f"{n} pairs, refined"] = recall_at_k(test_x @ refiner(start, rounds=31)[0], test_y)
     save_results(config, "pairs_needed", data.name, results)
 
 

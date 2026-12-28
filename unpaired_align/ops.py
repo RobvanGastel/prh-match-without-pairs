@@ -36,6 +36,10 @@ def polar(mat: torch.Tensor, steps: int = 24) -> torch.Tensor:
             x = x @ (1.875 * eye - 1.25 * gram + 0.375 * gram @ gram)
         else:
             x = 0.5 * (x @ (3.0 * eye - gram))
+    if not x.isfinite().all():
+        # The iterations can diverge when the largest singular value is underestimated
+        u, _, vh = torch.linalg.svd(mat.double(), full_matrices=False)
+        x = (u @ vh).float()
     return x
 
 
@@ -73,24 +77,10 @@ def sinkhorn(scores: torch.Tensor, eps: float, steps: int = 30, chunk: int = 204
     return log_k.exp_()
 
 
-def principal_axes(
-    x: torch.Tensor, rank: int, whitening: float = 0.0
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Top principal directions of `x` and a scale for each of them.
-
-    Args:
-        x (torch.Tensor): Centered embeddings (N, D).
-        rank (int): Number of directions to keep.
-        whitening (float, optional): Scale directions by variance^-whitening. 0 keeps the
-            variance and 0.5 removes it completely. Defaults to 0.
-
-    Returns:
-        tuple[torch.Tensor, torch.Tensor]: The directions (D, rank) and scales (rank,).
-    """
-    variance, axes = torch.linalg.eigh((x.T @ x / len(x)).double())
-    variance, axes = variance.clamp_min(1e-8).flip(0), axes.flip(1)
-    scale = (variance[:rank] / variance.mean()) ** -whitening
-    return axes[:, :rank].float(), scale.float()
+def principal_axes(x: torch.Tensor, rank: int) -> torch.Tensor:
+    """Top principal directions (D, rank) of the centered embeddings `x` (N, D)."""
+    axes = torch.linalg.eigh((x.T @ x / len(x)).double()).eigenvectors
+    return axes.flip(1)[:, :rank].float()
 
 
 def inverse_sqrt_covariance(x: torch.Tensor) -> torch.Tensor:

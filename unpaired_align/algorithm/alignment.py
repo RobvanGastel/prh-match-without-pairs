@@ -23,7 +23,7 @@ class Alignment:
             covariances (dict): Image-text covariance of matched items for every encoder pair.
             weight (torch.Tensor, optional): Rotation from the image pool to the text pool.
                 Without it the rotations are fitted to the covariances.
-            info (dict, optional): The candidates of the search with their held-out scores.
+            info (dict, optional): Held-out scores of the last maps, and the index of the best.
         """
         self.image_pool = image_pool
         self.text_pool = text_pool
@@ -62,12 +62,6 @@ class Alignment:
             proj_x, proj_y = self._cca(image_encoder, text_encoder)
             return (x.double() @ proj_x).float(), (y.double() @ proj_y).float()
         raise ValueError(f"Unknown readout: {readout}")
-
-    def recenter(self, images: dict[str, torch.Tensor], texts: dict[str, torch.Tensor]):
-        """Replace the means by those of other data, which does not have to be paired."""
-        self.image_pool.recenter(images)
-        self.text_pool.recenter(texts)
-        return self
 
     def save(self, path: str):
         """Write the map without the embeddings of the items it was fitted on."""

@@ -41,14 +41,6 @@ class EncoderPool:
             self.rotations[name] = (u @ vh).float()
             self.whiteners[name] = inverse_sqrt_covariance(z)
 
-    def recenter(self, features: dict[str, torch.Tensor]):
-        """Replace the means by those of `features`, which holds all encoders."""
-        self.means |= {k: features[k].mean(dim=0, keepdim=True) for k in self.names}
-        joint = self._concatenate(features)
-        self.joint_mean = joint.mean(dim=0, keepdim=True)
-        latent = (joint - self.joint_mean) @ self.axes
-        self.means[POOLED] = latent.mean(dim=0, keepdim=True)
-
     def _concatenate(self, features: dict[str, torch.Tensor]) -> torch.Tensor:
         parts = [center(features[k], self.means[k]) for k in self.names]
         return torch.cat(parts, dim=1).to(self.device) / len(parts) ** 0.5

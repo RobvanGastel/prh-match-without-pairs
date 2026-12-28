@@ -31,7 +31,8 @@ def main(config):
     x = get_images(image_idx)
     start = polar(x.T @ get_texts(image_idx))
     measure(start)
-    w, _ = Refiner(x, get_texts(text_idx), seed=config.seed)(start, callback=measure)
+    refiner = Refiner(x, get_texts(text_idx), seed=config.seed)
+    w, _ = refiner(start, rounds=31, callback=measure)
     measure(w)
 
     results = {"paired": recall[0], "after refinement": recall[-1]}

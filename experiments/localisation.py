@@ -86,9 +86,6 @@ def main(config):
     for name, (x, y) in spaces.items():
         heatmaps[name] = make_heatmaps(x, y)
         results[name] = mask_auc(heatmaps[name], masks)
-        # The query of another image shows how far the usual place of objects gets
-        other = make_heatmaps(x, y.roll(-137, dims=0))
-        results[f"{name}, query of another image"] = mask_auc(other, masks)
 
     name = f"{Path(config.regions).stem}_{data.name}"
     save_results(config, "localisation", name, results)

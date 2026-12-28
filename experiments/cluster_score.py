@@ -23,7 +23,7 @@ def main(config):
     y, true_y = center(y, mean_y).cuda(), center(texts[image_idx].float(), mean_y).cuda()
 
     rank = search_rank(x, y)
-    axes_x, axes_y = principal_axes(x, rank)[0], principal_axes(y, rank)[0]
+    axes_x, axes_y = principal_axes(x, rank), principal_axes(y, rank)
     x, y, true_y = (center(z, 0.0) for z in (x @ axes_x, y @ axes_y, true_y @ axes_y))
 
     generator = torch.Generator(device="cuda").manual_seed(config.seed)

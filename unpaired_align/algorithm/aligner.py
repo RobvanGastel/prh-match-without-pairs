@@ -5,19 +5,19 @@ import torch
 
 from ..data import EmbeddingDataset
 from ..model import POOLED, EncoderPool
-from ..ops import polar, sinkhorn
+from ..ops import polar, principal_axes, sinkhorn
 from .alignment import Alignment
 from .config import AlignerConfig
 from .refine import Refiner, draw_batch
-from .search import Candidate, consensus_search, item_search
+from .search import geometric_init, reduce, search_rank, successive_halving
 
 
 class UnpairedAligner:
     def __init__(self, config: AlignerConfig | None = None, device: str = "cuda"):
-        """Fits a map between image and text embeddings without any image-text pairs.
+        """SinkSieve, fits a map between image and text embeddings without any pairs.
 
         Args:
-            config (AlignerConfig, optional): The settings, defaults to those of the paper.
+            config (AlignerConfig, optional): The settings, defaults to those of the results.
             device (str, optional): Device for the computation. Defaults to "cuda".
         """
         self.config = config or AlignerConfig()
@@ -29,17 +29,15 @@ class UnpairedAligner:
         images: dict[str, torch.Tensor],
         texts: dict[str, torch.Tensor],
         seed: int = 0,
-        start: Alignment | None = None,
     ) -> Alignment:
         """Fit on images and texts that do not belong together.
 
         Args:
             images (dict[str, torch.Tensor]): Embeddings (N, D) of the same N images for every
-                image encoder. One encoder works, several are much more reliable.
+                image encoder. One encoder works, several are more reliable.
             texts (dict[str, torch.Tensor]): Embeddings (M, D) of the same M texts for every
                 text encoder.
             seed (int, optional): Seed for the solver. Defaults to 0.
-            start (Alignment, optional): Refine this alignment instead of searching for one.
 
         Returns:
             Alignment: The fitted map, usable with every encoder that was passed.
@@ -58,30 +56,21 @@ class UnpairedAligner:
         train = Refiner(x[train_x], y[train_y], rank, cfg.batch_size, seed)
         full = Refiner(x, y, rank, cfg.batch_size, seed)
 
-        if start is None:
-            candidates, features = self._search(full, split_x, split_y, seed), None
-        else:
-            z_x, z_y = start.embed(images, texts, readout="rotation")
-            features = z_x[train_x], z_y[train_y]
-            candidates = [Candidate(torch.eye(z_x.shape[1], device=self.device), "start")]
+        maps, features = self._search(x, y, split_x, split_y, seed)
 
-        # Refine every candidate and choose one by its score on the held-out items
-        maps = [train(c.weight, features, cfg.steps, cfg.average)[1] for c in candidates]
+        # The last stage refines in all directions, and the held-out items choose one map
+        maps = [train(w, features, cfg.rounds, cfg.average)[1] for w in maps]
         scores = [train.score(w, x[held_x], y[held_y]) for w in maps]
         best = max(range(len(maps)), key=lambda i: scores[i])
-        logging.info(f"Chose {candidates[best].search} candidate, score {scores[best]:.3f}")
+        logging.info(f"Chose map {best + 1} of {len(maps)}, score {scores[best]:.3f}")
 
-        w, _ = full(maps[best], train.matching_space(x, y), cfg.steps, cfg.average)
-        for i in range(1, cfg.passes):
-            w, _ = full(w, None, cfg.steps, cfg.average, seed=seed + 1000 * i)
+        # Refine the best map on all items
+        w, features = maps[best], train.matching_space(x, y)
+        for i in range(cfg.passes):
+            w, _ = full(w, features, cfg.rounds, cfg.average, seed=seed + 1000 * i)
+            features = None
 
-        info = {
-            "candidates": [
-                {"search": c.search, "whitening": c.whitening, "score": score}
-                for c, score in zip(candidates, scores)
-            ],
-            "chosen": best,
-        }
+        info = {"scores": scores, "chosen": best}
         covariances = self._match(full, w, images, texts, image_pool, text_pool)
         return Alignment(image_pool, text_pool, covariances, w, info)
 
@@ -90,19 +79,24 @@ class UnpairedAligner:
         num_held = int(self.config.holdout * n)
         return order[num_held:], order[:num_held]
 
-    def _search(self, refiner: Refiner, split_x, split_y, seed: int) -> list[Candidate]:
+    def _search(self, x, y, split_x, split_y, seed: int):
+        """Find the maps for the last stage, in the leading directions of the training items.
+
+        Returns:
+            tuple: The maps, and the features of the training items that they connect.
+        """
         cfg = self.config
-        candidates = []
-        if cfg.num_separate or cfg.num_averaged:
-            for whitening in cfg.search_whitening:
-                candidates += item_search(refiner, split_x, split_y, whitening, cfg, seed)
-        for i in range(cfg.num_consensus * len(cfg.search_whitening)):
-            whitening = cfg.search_whitening[i % len(cfg.search_whitening)]
-            candidates.append(
-                consensus_search(refiner.x, refiner.y, whitening, cfg, seed=100 * seed + i)
-            )
-        logging.info(f"Search finished with {len(candidates)} candidates")
-        return candidates
+        rank = search_rank(x, y)
+        (train_x, held_x), (train_y, held_y) = split_x, split_y
+        axes_x, axes_y = principal_axes(x[train_x], rank), principal_axes(y[train_y], rank)
+        a, b = reduce(x[train_x], axes_x), reduce(y[train_y], axes_y)
+        held_a, held_b = reduce(x[held_x], axes_x)[:5000], reduce(y[held_y], axes_y)[:5000]
+
+        generator = torch.Generator(device=self.device).manual_seed(100 * seed)
+        maps = geometric_init(a, b, cfg, generator)
+        logging.info(f"Matched clusters {len(maps)} times")
+        refiner = Refiner(a, b, rank, min(cfg.batch_size, 5000), seed)
+        return successive_halving(maps, refiner, held_a, held_b, cfg), (a, b)
 
     def _match(
         self, refiner, w, images, texts, image_pool, text_pool, steps=5, eps=0.0042

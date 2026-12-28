@@ -31,7 +31,7 @@ class Refiner:
             seed (int, optional): Seed for the batches. Defaults to 0.
         """
         self.x, self.y = x, y
-        self.axes_x, self.axes_y = (principal_axes(z, rank)[0] for z in (x, y))
+        self.axes_x, self.axes_y = (principal_axes(z, rank) for z in (x, y))
         self.a, self.b = self.matching_space(x, y)
         self.batch_size = batch_size
         self.seed = seed
@@ -44,20 +44,21 @@ class Refiner:
         self,
         w: torch.Tensor,
         features: tuple[torch.Tensor, torch.Tensor] | None = None,
-        steps: int = 30,
+        rounds: int = 32,
         average: int = 20,
         eps: float = 0.012,
         seed: int | None = None,
         callback: Callable[[torch.Tensor], None] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Refine a map with one opening round and `steps` further rounds.
+        """Refine a map, the first round matches with `features`.
 
         Args:
             w (torch.Tensor): The map to start from.
             features (tuple, optional): Features of the same images and texts that `w`
                 connects. Defaults to `x` and `y`.
-            steps (int, optional): Number of rounds. Defaults to 30.
-            average (int, optional): Fit the final map to the last `average` matchings.
+            rounds (int, optional): Number of rounds, at least 2. Defaults to 32.
+            average (int, optional): Fit the final map to the last `average` matchings, the
+                first round does not count.
             eps (float, optional): Softness of the matching, annealed to 35% of this value.
             seed (int, optional): Replaces the seed of the refiner.
             callback (callable, optional): Receives the map from `x` to `y` after every round.
@@ -76,7 +77,7 @@ class Refiner:
         w = polar(a[i].T @ (plan @ b[j]))
         if callback:
             callback(polar(x[i].T @ (plan @ y[j])))
-        total = 0
+        total, steps = 0, rounds - 1
         for step in range(steps):
             i, j = draw_batch(x, y, self.batch_size, generator)
             plan = sinkhorn(a[i] @ w @ b[j].T, eps * (1 - 0.65 * step / max(1, steps - 1)))

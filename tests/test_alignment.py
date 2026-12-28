@@ -9,14 +9,11 @@ from unpaired_align.ops import polar, sinkhorn
 
 SMALL = AlignerConfig(
     batch_size=300,
-    search_whitening=(0.0,),
     num_clusters=10,
-    num_restarts=4,
+    num_restarts=16,
     num_chains=16,
-    num_separate=2,
-    num_averaged=1,
-    num_consensus=1,
-    steps=5,
+    num_finalists=2,
+    rounds=6,
     average=3,
     passes=2,
 )
@@ -76,13 +73,11 @@ def topic_accuracy(alignment, topics, x, y, readout):
     return (topics[nearest] == topics).float().mean()
 
 
-@pytest.mark.parametrize("use_start", [False, True])
-def test_topics_match_without_pairs(use_start):
+def test_topics_match_without_pairs():
     topics, x, y = make_topics()
-    start = fit_paired({"a": x[:200]}, {"b": y[:200]}, device="cpu") if use_start else None
     aligner = UnpairedAligner(SMALL, device="cpu")
-    alignment = aligner.fit({"a": x[:700]}, {"b": y[700:1400]}, start=start)
-    assert len(alignment.info["candidates"]) == (1 if use_start else 4)
+    alignment = aligner.fit({"a": x[:700]}, {"b": y[700:1400]})
+    assert len(alignment.info["scores"]) == 2
     for readout in ("rotation", "cca"):
         assert topic_accuracy(alignment, topics[1400:], x[1400:], y[1400:], readout) > 0.9
 
